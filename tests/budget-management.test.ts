@@ -11,6 +11,25 @@ import {
   useBudgetManagement,
 } from '../src/budget-management';
 
+function createMemoryStorage(initial: Record<string, string> = {}) {
+  const values = new Map(Object.entries(initial));
+
+  return {
+    getItem(key: string) {
+      return values.has(key) ? values.get(key) ?? null : null;
+    },
+    setItem(key: string, value: string) {
+      values.set(key, value);
+    },
+    removeItem(key: string) {
+      values.delete(key);
+    },
+    dump() {
+      return Object.fromEntries(values.entries());
+    },
+  };
+}
+
 describe('budget management core model', () => {
   it('starts with empty expense state and an unset budget', () => {
     const store = useBudgetManagement();
@@ -198,5 +217,77 @@ describe('validation helpers', () => {
     expect(getCurrentMonthTotalDays(date)).toBe(28);
     expect(getTodayDayOfMonth(date)).toBe(10);
     expect(getRemainingDaysInMonth(date)).toBe(18);
+  });
+});
+
+describe('persistence and stats', () => {
+  it('restores persisted state from storage when hydrated', () => {
+    const storage = createMemoryStorage({
+      'lifebudget:state': JSON.stringify({
+        budget: 9000,
+        expenses: [{ id: 'e-1', name: 'Lunch', amount: 120, category: 'Food' }],
+      }),
+    });
+
+    const store = useBudgetManagement({ storage });
+    const restored = store.hydrate();
+
+    expect(restored).toBe(true);
+    expect(store.budget.value).toBe(9000);
+    expect(store.expenses.value).toEqual([
+      { id: 'e-1', name: 'Lunch', amount: 120, category: 'Food' },
+    ]);
+  });
+
+  it('persists budget and expenses after hydration and changes', () => {
+    const storage = createMemoryStorage();
+    const store = useBudgetManagement({
+      storage,
+      idFactory: () => 'expense-1',
+    });
+
+    store.hydrate();
+    store.setBudget(15000);
+    store.addExpense({ name: 'Lunch', amount: 180, category: 'Food' });
+
+    expect(storage.dump()['lifebudget:state']).toBe(
+      JSON.stringify({
+        budget: 15000,
+        expenses: [{ id: 'expense-1', name: 'Lunch', amount: 180, category: 'Food' }],
+      }),
+    );
+  });
+
+  it('aggregates category stats by category', () => {
+    const store = useBudgetManagement({
+      initialBudget: 2000,
+      initialExpenses: [
+        { id: 'e-1', name: 'Lunch', amount: 120, category: 'Food' },
+        { id: 'e-2', name: 'Dinner', amount: 180, category: 'Food' },
+        { id: 'e-3', name: 'Bus', amount: 60, category: 'Transport' },
+      ],
+    });
+
+    expect(store.categoryStats.value).toEqual([
+      { category: 'Food', totalAmount: 300 },
+      { category: 'Transport', totalAmount: 60 },
+    ]);
+  });
+
+  it('clears runtime and persisted state', () => {
+    const storage = createMemoryStorage({
+      'lifebudget:state': JSON.stringify({
+        budget: 1000,
+        expenses: [{ id: 'e-1', name: 'Lunch', amount: 120, category: 'Food' }],
+      }),
+    });
+
+    const store = useBudgetManagement({ storage });
+    store.hydrate();
+    store.clearData();
+
+    expect(store.budget.value).toBe(0);
+    expect(store.expenses.value).toEqual([]);
+    expect(storage.dump()).toEqual({});
   });
 });

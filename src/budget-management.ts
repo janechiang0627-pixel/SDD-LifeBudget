@@ -1,4 +1,4 @@
-import { computed, ref, type Ref } from 'vue';
+import { computed, getCurrentInstance, onMounted, ref, watch, type Ref } from 'vue';
 
 export interface ExpenseRecord {
   id: string;
@@ -11,6 +11,26 @@ export interface AddExpenseInput {
   name: string;
   amount: number;
   category: string;
+}
+
+export interface CategoryStat {
+  category: string;
+  totalAmount: number;
+}
+
+export interface PersistedBudgetState {
+  budget: number | null;
+  expenses: ExpenseRecord[];
+}
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export interface PersistenceKeys {
+  state: string;
 }
 
 export interface BudgetValidationError {
@@ -42,6 +62,8 @@ export interface UseBudgetManagementOptions {
   initialBudget?: number | null;
   initialExpenses?: ExpenseRecord[];
   referenceDate?: Date;
+  storage?: StorageLike;
+  persistenceKeys?: Partial<PersistenceKeys>;
 }
 
 export interface BudgetManagementStore {
@@ -49,6 +71,7 @@ export interface BudgetManagementStore {
   expenses: Ref<ExpenseRecord[]>;
   totalSpent: Readonly<Ref<number>>;
   remainingBudget: Readonly<Ref<number>>;
+  categoryStats: Readonly<Ref<CategoryStat[]>>;
   currentMonthTotalDays: number;
   todayDayOfMonth: number;
   remainingDaysInMonth: number;
@@ -56,6 +79,8 @@ export interface BudgetManagementStore {
   dailyAvailable: Readonly<Ref<number>>;
   usageWarning: Readonly<Ref<boolean>>;
   overspendWarning: Readonly<Ref<boolean>>;
+  hydrate: () => boolean;
+  clearData: () => void;
   setBudget: (value: number | null) => ActionResult<number | null>;
   addExpense: (input: AddExpenseInput) => ActionResult<ExpenseRecord>;
   deleteExpense: (id: string) => ActionResult<boolean>;
@@ -79,6 +104,10 @@ function success<T>(value: T): ActionSuccess<T> {
 function failure(error: ValidationError): ActionFailure {
   return { ok: false, error };
 }
+
+const DEFAULT_PERSISTENCE_KEYS: PersistenceKeys = {
+  state: 'lifebudget:state',
+};
 
 export function isValidMonthlyBudget(value: number | null): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
@@ -114,17 +143,96 @@ export function getRemainingDaysInMonth(date: Date = new Date()): number {
   return Math.max(totalDays - today, 0);
 }
 
+function resolveStorage(options: UseBudgetManagementOptions): StorageLike | undefined {
+  if (options.storage) {
+    return options.storage;
+  }
+
+  const globalObject = globalThis as typeof globalThis & { localStorage?: StorageLike };
+
+  if (typeof globalObject.localStorage !== 'undefined') {
+    return globalObject.localStorage;
+  }
+
+  return undefined;
+}
+
+function parsePersistedState(raw: string | null): PersistedBudgetState | null {
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as Partial<PersistedBudgetState>;
+
+    if (
+      !Object.prototype.hasOwnProperty.call(parsed, 'budget') ||
+      !Object.prototype.hasOwnProperty.call(parsed, 'expenses')
+    ) {
+      return null;
+    }
+
+    if (
+      !(parsed.expenses instanceof Array) ||
+      !parsed.expenses.every(
+        (expense) =>
+          expense &&
+          typeof expense.id === 'string' &&
+          typeof expense.name === 'string' &&
+          typeof expense.amount === 'number' &&
+          typeof expense.category === 'string',
+      )
+    ) {
+      return null;
+    }
+
+    if (parsed.budget !== null && typeof parsed.budget !== 'number') {
+      return null;
+    }
+
+    return {
+      budget: parsed.budget ?? null,
+      expenses: parsed.expenses,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function serializeState(state: PersistedBudgetState): string {
+  return JSON.stringify(state);
+}
+
 export function useBudgetManagement(options: UseBudgetManagementOptions = {}): BudgetManagementStore {
   const budget = ref<number | null>(options.initialBudget ?? null);
   const expenses = ref<ExpenseRecord[]>([...(options.initialExpenses ?? [])]);
   const idFactory = options.idFactory ?? createExpenseId;
   const referenceDate = options.referenceDate ?? new Date();
+  const storage = resolveStorage(options);
+  const persistenceKeys: PersistenceKeys = {
+    ...DEFAULT_PERSISTENCE_KEYS,
+    ...options.persistenceKeys,
+  };
+  let hydrated = false;
+  let persistenceSuspended = false;
 
   const totalSpent = computed(() =>
     expenses.value.reduce((sum, expense) => sum + expense.amount, 0),
   );
 
   const remainingBudget = computed(() => (budget.value ?? 0) - totalSpent.value);
+  const categoryStats = computed<CategoryStat[]>(() => {
+    const grouped = new Map<string, number>();
+
+    for (const expense of expenses.value) {
+      grouped.set(expense.category, (grouped.get(expense.category) ?? 0) + expense.amount);
+    }
+
+    return Array.from(grouped.entries()).map(([category, totalAmount]) => ({
+      category,
+      totalAmount,
+    }));
+  });
   const currentMonthTotalDays = getCurrentMonthTotalDays(referenceDate);
   const todayDayOfMonth = getTodayDayOfMonth(referenceDate);
   const remainingDaysInMonth = getRemainingDaysInMonth(referenceDate);
@@ -151,6 +259,64 @@ export function useBudgetManagement(options: UseBudgetManagementOptions = {}): B
 
   const usageWarning = computed(() => usageRate.value >= 80 && usageRate.value < 100);
   const overspendWarning = computed(() => usageRate.value >= 100);
+
+  function hydrate(): boolean {
+    if (!storage) {
+      hydrated = true;
+      return false;
+    }
+
+    const parsed = parsePersistedState(storage.getItem(persistenceKeys.state));
+
+    if (parsed) {
+      budget.value = parsed.budget;
+      expenses.value = parsed.expenses;
+    }
+
+    hydrated = true;
+    return parsed !== null;
+  }
+
+  function persist(): void {
+    if (!hydrated || persistenceSuspended || !storage) {
+      return;
+    }
+
+    storage.setItem(
+      persistenceKeys.state,
+      serializeState({
+        budget: budget.value,
+        expenses: expenses.value,
+      }),
+    );
+  }
+
+  function clearPersistedState(): void {
+    if (!storage) {
+      return;
+    }
+
+    storage.removeItem(persistenceKeys.state);
+  }
+
+  function clearData(): void {
+    persistenceSuspended = true;
+    budget.value = 0;
+    expenses.value = [];
+    clearPersistedState();
+    persistenceSuspended = false;
+  }
+
+  watch([budget, expenses], persist, {
+    deep: true,
+    flush: 'sync',
+  });
+
+  if (getCurrentInstance()) {
+    onMounted(() => {
+      hydrate();
+    });
+  }
 
   function setBudget(value: number | null): ActionResult<number | null> {
     if (!isValidMonthlyBudget(value)) {
@@ -218,6 +384,7 @@ export function useBudgetManagement(options: UseBudgetManagementOptions = {}): B
     expenses,
     totalSpent,
     remainingBudget,
+    categoryStats,
     currentMonthTotalDays,
     todayDayOfMonth,
     remainingDaysInMonth,
@@ -225,6 +392,8 @@ export function useBudgetManagement(options: UseBudgetManagementOptions = {}): B
     dailyAvailable,
     usageWarning,
     overspendWarning,
+    hydrate,
+    clearData,
     setBudget,
     addExpense,
     deleteExpense,

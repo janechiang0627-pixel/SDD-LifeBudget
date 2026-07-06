@@ -75,6 +75,15 @@ function removeExpense(id: string) {
   const result = store.deleteExpense(id);
   message.value = result.ok ? '已刪除支出。' : result.error.message;
 }
+
+function resetMonth() {
+  store.clearData();
+  message.value = '已清除本月資料。';
+  budgetInput.value = '';
+  expenseName.value = '';
+  expenseAmount.value = '';
+  expenseCategory.value = '';
+}
 </script>
 
 <template>
@@ -83,7 +92,7 @@ function removeExpense(id: string) {
       <div>
         <p class="eyebrow">LifeBudget</p>
         <h1>生活費預算管理小工具</h1>
-        <p class="lede">先設定預算，再追蹤支出，快速看見剩餘金額與每日建議可用額度。</p>
+        <p class="lede">設定預算、記錄支出、觀察使用率，並透過分類統計與本月重置功能維持每日節奏。</p>
       </div>
       <div class="status-card" :data-tone="usageState.tone">
         <span>{{ usageState.label }}</span>
@@ -146,25 +155,52 @@ function removeExpense(id: string) {
       </form>
     </section>
 
-    <section class="card list-card">
-      <div class="list-header">
-        <h2>支出紀錄</h2>
-        <p>{{ message }}</p>
-      </div>
+    <section class="grid lower">
+      <section class="card list-card">
+        <div class="list-header">
+          <h2>支出紀錄</h2>
+          <p>{{ message }}</p>
+        </div>
 
-      <ul v-if="store.expenses.value.length > 0" class="expense-list">
-        <li v-for="expense in store.expenses.value" :key="expense.id" class="expense-item">
-          <div>
-            <strong>{{ expense.name }}</strong>
-            <span>{{ expense.category }}</span>
+        <ul v-if="store.expenses.value.length > 0" class="expense-list">
+          <li v-for="expense in store.expenses.value" :key="expense.id" class="expense-item">
+            <div>
+              <strong>{{ expense.name }}</strong>
+              <span>{{ expense.category }}</span>
+            </div>
+            <div class="expense-meta">
+              <span>{{ formatAmount(expense.amount) }}</span>
+              <button type="button" @click="removeExpense(expense.id)">刪除</button>
+            </div>
+          </li>
+        </ul>
+        <p v-else class="empty-state">目前尚無支出紀錄。</p>
+      </section>
+
+      <section class="card stats-card">
+        <div class="list-header">
+          <h2>分類花費統計</h2>
+          <p>依分類彙總目前支出金額。</p>
+        </div>
+
+        <div v-if="store.categoryStats.value.length > 0" class="stats-list">
+          <div v-for="item in store.categoryStats.value" :key="item.category" class="stat-row">
+            <div class="stat-meta">
+              <strong>{{ item.category }}</strong>
+              <span>{{ formatAmount(item.totalAmount) }}</span>
+            </div>
+            <div class="stat-bar">
+              <div
+                class="stat-fill"
+                :style="{ width: `${Math.min((item.totalAmount / Math.max(store.totalSpent.value, 1)) * 100, 100)}%` }"
+              />
+            </div>
           </div>
-          <div class="expense-meta">
-            <span>{{ formatAmount(expense.amount) }}</span>
-            <button type="button" @click="removeExpense(expense.id)">刪除</button>
-          </div>
-        </li>
-      </ul>
-      <p v-else class="empty-state">目前尚無支出紀錄。</p>
+        </div>
+        <p v-else class="empty-state">目前沒有可顯示的分類統計。</p>
+
+        <button type="button" class="secondary-button" @click="resetMonth">清除本月資料</button>
+      </section>
     </section>
   </main>
 </template>
@@ -274,6 +310,10 @@ h1 {
   margin-bottom: 16px;
 }
 
+.lower {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .card {
   padding: 20px;
 }
@@ -311,7 +351,8 @@ h1 {
 }
 
 .form button,
-.expense-meta button {
+.expense-meta button,
+.secondary-button {
   border: 0;
   border-radius: 12px;
   padding: 12px 16px;
@@ -325,7 +366,13 @@ h1 {
   background: #ef4444;
 }
 
-.list-card {
+.secondary-button {
+  justify-self: start;
+  background: #0f172a;
+}
+
+.list-card,
+.stats-card {
   display: grid;
   gap: 16px;
 }
@@ -335,7 +382,8 @@ h1 {
   color: #475569;
 }
 
-.expense-list {
+.expense-list,
+.stats-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -375,6 +423,39 @@ h1 {
   color: #0f172a;
 }
 
+.stat-row {
+  display: grid;
+  gap: 10px;
+}
+
+.stat-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.stat-meta strong {
+  font-size: 1rem;
+}
+
+.stat-meta span {
+  color: #334155;
+  font-weight: 700;
+}
+
+.stat-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(191, 219, 254, 0.9);
+  overflow: hidden;
+}
+
+.stat-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #2563eb, #22c55e);
+}
+
 .empty-state {
   margin-bottom: 0;
   color: #64748b;
@@ -383,7 +464,8 @@ h1 {
 @media (max-width: 900px) {
   .hero,
   .metrics,
-  .forms {
+  .forms,
+  .lower {
     grid-template-columns: 1fr;
   }
 }
