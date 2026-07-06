@@ -10,6 +10,7 @@ import {
   normalizeExpenseName,
   useBudgetManagement,
 } from '../src/budget-management';
+import { confirmBudgetChange, confirmClearMonth } from '../src/confirmation';
 
 function createMemoryStorage(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -289,5 +290,17 @@ describe('persistence and stats', () => {
     expect(store.budget.value).toBe(0);
     expect(store.expenses.value).toEqual([]);
     expect(storage.dump()).toEqual({});
+  });
+});
+
+describe('confirmation flows', () => {
+  it('accepts budget changes only when the confirmation dialog is accepted', () => {
+    expect(confirmBudgetChange(() => true)).toBe(true);
+    expect(confirmBudgetChange(() => false)).toBe(false);
+  });
+
+  it('accepts clear-data only when the confirmation dialog is accepted', () => {
+    expect(confirmClearMonth(() => true)).toBe(true);
+    expect(confirmClearMonth(() => false)).toBe(false);
   });
 });

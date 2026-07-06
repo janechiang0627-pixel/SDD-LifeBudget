@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useBudgetManagement } from './budget-management';
+import { confirmBudgetChange, confirmClearMonth } from './confirmation';
 
 const store = useBudgetManagement();
 
@@ -8,29 +9,35 @@ const budgetInput = ref('');
 const expenseName = ref('');
 const expenseAmount = ref('');
 const expenseCategory = ref('');
-const message = ref('輸入本月預算開始使用。');
+const message = ref('先設定本月預算開始使用。');
 
 const usageState = computed(() => {
   if (store.overspendWarning.value) {
     return {
       label: '超支警告',
-      tone: 'danger',
+      panel: 'border-red-200 bg-red-50 text-red-700',
+      chip: 'bg-red-100 text-red-700',
       detail: '目前支出已達或超過本月預算。',
+      accent: 'bg-red-500',
     };
   }
 
   if (store.usageWarning.value) {
     return {
       label: '接近超支',
-      tone: 'warning',
+      panel: 'border-yellow-200 bg-yellow-50 text-yellow-700',
+      chip: 'bg-yellow-100 text-yellow-800',
       detail: '目前支出已達預算的 80% 以上。',
+      accent: 'bg-yellow-500',
     };
   }
 
   return {
     label: '正常',
-    tone: 'neutral',
+    panel: 'border-slate-200 bg-slate-50 text-slate-700',
+    chip: 'bg-slate-100 text-slate-700',
     detail: '目前支出仍在安全範圍內。',
+    accent: 'bg-sky-500',
   };
 });
 
@@ -42,15 +49,22 @@ function formatAmount(value: number): string {
 
 function updateBudget() {
   const parsed = Number(budgetInput.value);
-  const result = store.setBudget(parsed);
+  const nextBudget = Number.isFinite(parsed) ? parsed : null;
 
-  if (result.ok) {
-    message.value = '已更新本月預算。';
-    budgetInput.value = '';
+  if (confirmBudgetChange(window.confirm.bind(window))) {
+    const result = store.setBudget(nextBudget);
+
+    if (result.ok) {
+      message.value = '已更新本月預算。';
+      budgetInput.value = '';
+      return;
+    }
+
+    message.value = result.error.message;
     return;
   }
 
-  message.value = result.error.message;
+  message.value = '已取消預算更新。';
 }
 
 function addExpense() {
@@ -77,6 +91,11 @@ function removeExpense(id: string) {
 }
 
 function resetMonth() {
+  if (!confirmClearMonth(window.confirm.bind(window))) {
+    message.value = '已取消清除本月資料。';
+    return;
+  }
+
   store.clearData();
   message.value = '已清除本月資料。';
   budgetInput.value = '';
@@ -87,386 +106,207 @@ function resetMonth() {
 </script>
 
 <template>
-  <main class="app-shell">
-    <section class="hero">
-      <div>
-        <p class="eyebrow">LifeBudget</p>
-        <h1>生活費預算管理小工具</h1>
-        <p class="lede">設定預算、記錄支出、觀察使用率，並透過分類統計與本月重置功能維持每日節奏。</p>
-      </div>
-      <div class="status-card" :data-tone="usageState.tone">
-        <span>{{ usageState.label }}</span>
-        <strong>{{ usageState.detail }}</strong>
-      </div>
-    </section>
-
-    <section class="grid metrics">
-      <article class="card">
-        <span>本月預算</span>
-        <strong>{{ store.budget.value === null ? '未設定' : formatAmount(store.budget.value) }}</strong>
-      </article>
-      <article class="card">
-        <span>已花費</span>
-        <strong>{{ formatAmount(store.totalSpent.value) }}</strong>
-      </article>
-      <article class="card">
-        <span>剩餘金額</span>
-        <strong>{{ formatAmount(store.remainingBudget.value) }}</strong>
-      </article>
-      <article class="card">
-        <span>預算使用率</span>
-        <strong>{{ formatAmount(store.usageRate.value) }}%</strong>
-      </article>
-      <article class="card">
-        <span>每日建議可用金額</span>
-        <strong>{{ formatAmount(store.dailyAvailable.value) }}</strong>
-      </article>
-      <article class="card">
-        <span>本月天數 / 今日 / 剩餘天數</span>
-        <strong>{{ store.currentMonthTotalDays }} / {{ store.todayDayOfMonth }} / {{ store.remainingDaysInMonth }}</strong>
-      </article>
-    </section>
-
-    <section class="grid forms">
-      <form class="card form" @submit.prevent="updateBudget">
-        <h2>設定預算</h2>
-        <label>
-          本月生活費
-          <input v-model="budgetInput" type="number" min="1" step="1" placeholder="例如 12000" />
-        </label>
-        <button type="submit">更新預算</button>
-      </form>
-
-      <form class="card form" @submit.prevent="addExpense">
-        <h2>新增支出</h2>
-        <label>
-          名稱
-          <input v-model="expenseName" type="text" placeholder="例如 午餐" />
-        </label>
-        <label>
-          金額
-          <input v-model="expenseAmount" type="number" min="1" step="1" placeholder="例如 150" />
-        </label>
-        <label>
-          分類
-          <input v-model="expenseCategory" type="text" placeholder="例如 餐飲" />
-        </label>
-        <button type="submit">新增支出</button>
-      </form>
-    </section>
-
-    <section class="grid lower">
-      <section class="card list-card">
-        <div class="list-header">
-          <h2>支出紀錄</h2>
-          <p>{{ message }}</p>
+  <main class="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800 px-4 py-8 text-slate-100">
+    <div class="mx-auto flex w-full max-w-7xl flex-col gap-6">
+      <section class="grid gap-4 lg:grid-cols-[1fr_320px]">
+        <div class="rounded-3xl border border-slate-700 bg-white/5 p-6 shadow-2xl shadow-slate-950/30 backdrop-blur">
+          <p class="text-sm font-medium uppercase tracking-[0.3em] text-sky-300">LifeBudget</p>
+          <h1 class="mt-3 text-3xl font-bold tracking-tight text-white md:text-5xl">
+            生活費預算管理小工具
+          </h1>
+          <p class="mt-4 max-w-2xl text-sm leading-7 text-slate-300 md:text-base">
+            設定預算、記錄支出、觀察使用率，並透過分類統計與本月重置功能維持每日節奏。
+          </p>
         </div>
 
-        <ul v-if="store.expenses.value.length > 0" class="expense-list">
-          <li v-for="expense in store.expenses.value" :key="expense.id" class="expense-item">
-            <div>
-              <strong>{{ expense.name }}</strong>
-              <span>{{ expense.category }}</span>
-            </div>
-            <div class="expense-meta">
-              <span>{{ formatAmount(expense.amount) }}</span>
-              <button type="button" @click="removeExpense(expense.id)">刪除</button>
-            </div>
-          </li>
-        </ul>
-        <p v-else class="empty-state">目前尚無支出紀錄。</p>
-      </section>
-
-      <section class="card stats-card">
-        <div class="list-header">
-          <h2>分類花費統計</h2>
-          <p>依分類彙總目前支出金額。</p>
-        </div>
-
-        <div v-if="store.categoryStats.value.length > 0" class="stats-list">
-          <div v-for="item in store.categoryStats.value" :key="item.category" class="stat-row">
-            <div class="stat-meta">
-              <strong>{{ item.category }}</strong>
-              <span>{{ formatAmount(item.totalAmount) }}</span>
-            </div>
-            <div class="stat-bar">
-              <div
-                class="stat-fill"
-                :style="{ width: `${Math.min((item.totalAmount / Math.max(store.totalSpent.value, 1)) * 100, 100)}%` }"
-              />
-            </div>
+        <div
+          class="rounded-3xl border p-6 shadow-2xl shadow-slate-950/30 backdrop-blur"
+          :class="usageState.panel"
+        >
+          <span
+            class="inline-flex items-center rounded-full px-3 py-1 text-sm font-semibold"
+            :class="usageState.chip"
+          >
+            {{ usageState.label }}
+          </span>
+          <p class="mt-4 text-sm leading-7">
+            {{ usageState.detail }}
+          </p>
+          <div class="mt-6 h-2 overflow-hidden rounded-full bg-black/10">
+            <div
+              class="h-full rounded-full"
+              :class="usageState.accent"
+              :style="{ width: `${Math.min(store.usageRate.value, 100)}%` }"
+            />
+          </div>
+          <div class="mt-4 text-sm text-slate-500">
+            {{ formatAmount(store.usageRate.value) }}% 使用率
           </div>
         </div>
-        <p v-else class="empty-state">目前沒有可顯示的分類統計。</p>
-
-        <button type="button" class="secondary-button" @click="resetMonth">清除本月資料</button>
       </section>
-    </section>
+
+      <section class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <article class="rounded-3xl border border-slate-800 bg-slate-900/80 p-5 shadow-xl shadow-slate-950/20">
+          <span class="text-sm text-slate-400">本月預算</span>
+          <strong class="mt-3 block text-2xl font-bold">
+            {{ store.budget.value === null ? '未設定' : formatAmount(store.budget.value) }}
+          </strong>
+        </article>
+        <article class="rounded-3xl border border-slate-800 bg-slate-900/80 p-5 shadow-xl shadow-slate-950/20">
+          <span class="text-sm text-slate-400">已花費</span>
+          <strong class="mt-3 block text-2xl font-bold">{{ formatAmount(store.totalSpent.value) }}</strong>
+        </article>
+        <article class="rounded-3xl border border-slate-800 bg-slate-900/80 p-5 shadow-xl shadow-slate-950/20">
+          <span class="text-sm text-slate-400">剩餘金額</span>
+          <strong class="mt-3 block text-2xl font-bold">{{ formatAmount(store.remainingBudget.value) }}</strong>
+        </article>
+        <article class="rounded-3xl border border-slate-800 bg-slate-900/80 p-5 shadow-xl shadow-slate-950/20">
+          <span class="text-sm text-slate-400">每日建議可用金額</span>
+          <strong class="mt-3 block text-2xl font-bold">{{ formatAmount(store.dailyAvailable.value) }}</strong>
+        </article>
+        <article class="rounded-3xl border border-slate-800 bg-slate-900/80 p-5 shadow-xl shadow-slate-950/20">
+          <span class="text-sm text-slate-400">本月天數 / 今日 / 剩餘天數</span>
+          <strong class="mt-3 block text-2xl font-bold">
+            {{ store.currentMonthTotalDays }} / {{ store.todayDayOfMonth }} / {{ store.remainingDaysInMonth }}
+          </strong>
+        </article>
+        <article class="rounded-3xl border border-slate-800 bg-slate-900/80 p-5 shadow-xl shadow-slate-950/20">
+          <span class="text-sm text-slate-400">預算使用率</span>
+          <strong class="mt-3 block text-2xl font-bold">{{ formatAmount(store.usageRate.value) }}%</strong>
+        </article>
+      </section>
+
+      <section class="grid gap-4 xl:grid-cols-2">
+        <form class="rounded-3xl border border-slate-800 bg-white/5 p-6 shadow-2xl shadow-slate-950/20 backdrop-blur">
+          <h2 class="text-xl font-semibold text-white">設定預算</h2>
+          <label class="mt-4 block text-sm font-medium text-slate-300">
+            本月生活費
+            <input
+              v-model="budgetInput"
+              type="number"
+              min="1"
+              step="1"
+              placeholder="例如 12000"
+              class="mt-2 w-full rounded-2xl border border-slate-700 bg-slate-950/70 px-4 py-3 text-slate-100 outline-none transition placeholder:text-slate-500 hover:border-slate-500 focus:border-sky-400 focus:ring-2 focus:ring-sky-400/30"
+            />
+          </label>
+          <button
+            type="button"
+            @click="updateBudget"
+            class="mt-5 inline-flex items-center justify-center rounded-2xl bg-sky-500 px-4 py-3 font-semibold text-white transition hover:bg-sky-400 active:scale-[0.99]"
+          >
+            更改本月預算
+          </button>
+        </form>
+
+        <form class="rounded-3xl border border-slate-800 bg-white/5 p-6 shadow-2xl shadow-slate-950/20 backdrop-blur">
+          <h2 class="text-xl font-semibold text-white">新增支出</h2>
+          <div class="mt-4 grid gap-4">
+            <label class="block text-sm font-medium text-slate-300">
+              名稱
+              <input
+                v-model="expenseName"
+                type="text"
+                placeholder="例如 午餐"
+                class="mt-2 w-full rounded-2xl border border-slate-700 bg-slate-950/70 px-4 py-3 text-slate-100 outline-none transition placeholder:text-slate-500 hover:border-slate-500 focus:border-sky-400 focus:ring-2 focus:ring-sky-400/30"
+              />
+            </label>
+            <label class="block text-sm font-medium text-slate-300">
+              金額
+              <input
+                v-model="expenseAmount"
+                type="number"
+                min="1"
+                step="1"
+                placeholder="例如 150"
+                class="mt-2 w-full rounded-2xl border border-slate-700 bg-slate-950/70 px-4 py-3 text-slate-100 outline-none transition placeholder:text-slate-500 hover:border-slate-500 focus:border-sky-400 focus:ring-2 focus:ring-sky-400/30"
+              />
+            </label>
+            <label class="block text-sm font-medium text-slate-300">
+              分類
+              <input
+                v-model="expenseCategory"
+                type="text"
+                placeholder="例如 餐飲"
+                class="mt-2 w-full rounded-2xl border border-slate-700 bg-slate-950/70 px-4 py-3 text-slate-100 outline-none transition placeholder:text-slate-500 hover:border-slate-500 focus:border-sky-400 focus:ring-2 focus:ring-sky-400/30"
+              />
+            </label>
+          </div>
+          <button
+            type="button"
+            @click="addExpense"
+            class="mt-5 inline-flex items-center justify-center rounded-2xl bg-emerald-500 px-4 py-3 font-semibold text-white transition hover:bg-emerald-400 active:scale-[0.99]"
+          >
+            新增支出
+          </button>
+        </form>
+      </section>
+
+      <section class="grid gap-4 xl:grid-cols-2">
+        <section class="rounded-3xl border border-slate-800 bg-white/5 p-6 shadow-2xl shadow-slate-950/20 backdrop-blur">
+          <div class="flex items-start justify-between gap-4">
+            <div>
+              <h2 class="text-xl font-semibold text-white">支出紀錄</h2>
+              <p class="mt-2 text-sm text-slate-400">{{ message }}</p>
+            </div>
+          </div>
+
+          <ul v-if="store.expenses.value.length > 0" class="mt-5 space-y-3">
+            <li
+              v-for="expense in store.expenses.value"
+              :key="expense.id"
+              class="flex items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-950/70 px-4 py-4"
+            >
+              <div>
+                <strong class="block text-base font-semibold text-white">{{ expense.name }}</strong>
+                <span class="mt-1 block text-sm text-slate-400">{{ expense.category }}</span>
+              </div>
+              <div class="flex items-center gap-3">
+                <span class="text-sm font-semibold text-slate-200">{{ formatAmount(expense.amount) }}</span>
+                <button
+                  type="button"
+                  @click="removeExpense(expense.id)"
+                  class="inline-flex items-center rounded-xl bg-rose-500 px-3 py-2 text-sm font-semibold text-white transition hover:bg-rose-400 active:scale-[0.99]"
+                >
+                  刪除
+                </button>
+              </div>
+            </li>
+          </ul>
+          <p v-else class="mt-5 text-sm text-slate-400">目前尚無支出紀錄。</p>
+        </section>
+
+        <section class="rounded-3xl border border-slate-800 bg-white/5 p-6 shadow-2xl shadow-slate-950/20 backdrop-blur">
+          <div>
+            <h2 class="text-xl font-semibold text-white">分類花費統計</h2>
+            <p class="mt-2 text-sm text-slate-400">依分類彙總目前支出金額。</p>
+          </div>
+
+          <div v-if="store.categoryStats.value.length > 0" class="mt-5 space-y-4">
+            <div v-for="item in store.categoryStats.value" :key="item.category" class="space-y-2">
+              <div class="flex items-center justify-between gap-4">
+                <strong class="text-sm font-semibold text-white">{{ item.category }}</strong>
+                <span class="text-sm font-semibold text-slate-300">{{ formatAmount(item.totalAmount) }}</span>
+              </div>
+              <div class="h-2 overflow-hidden rounded-full bg-slate-800">
+                <div
+                  class="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400"
+                  :style="{ width: `${Math.min((item.totalAmount / Math.max(store.totalSpent.value, 1)) * 100, 100)}%` }"
+                />
+              </div>
+            </div>
+          </div>
+          <p v-else class="mt-5 text-sm text-slate-400">目前沒有可顯示的分類統計。</p>
+
+          <button
+            type="button"
+            @click="resetMonth"
+            class="mt-6 inline-flex items-center justify-center rounded-2xl bg-slate-100 px-4 py-3 font-semibold text-slate-900 transition hover:bg-white active:scale-[0.99]"
+          >
+            清除本月資料
+          </button>
+        </section>
+      </section>
+    </div>
   </main>
 </template>
-
-<style scoped>
-:global(*) {
-  box-sizing: border-box;
-}
-
-:global(body) {
-  margin: 0;
-  min-width: 320px;
-  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  background:
-    radial-gradient(circle at top left, rgba(80, 120, 255, 0.14), transparent 30%),
-    radial-gradient(circle at top right, rgba(255, 180, 60, 0.18), transparent 25%),
-    linear-gradient(180deg, #f8fafc 0%, #eef2ff 100%);
-  color: #0f172a;
-}
-
-:global(button),
-:global(input) {
-  font: inherit;
-}
-
-.app-shell {
-  width: min(1120px, calc(100% - 32px));
-  margin: 0 auto;
-  padding: 40px 0 56px;
-}
-
-.hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 24px;
-  align-items: end;
-  margin-bottom: 24px;
-}
-
-.eyebrow {
-  margin: 0 0 8px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: #475569;
-  font-size: 12px;
-}
-
-h1,
-h2,
-p {
-  margin-top: 0;
-}
-
-h1 {
-  margin-bottom: 12px;
-  font-size: clamp(2rem, 4vw, 3.5rem);
-  line-height: 1.05;
-}
-
-.lede {
-  margin-bottom: 0;
-  max-width: 56ch;
-  color: #334155;
-  font-size: 1.05rem;
-}
-
-.status-card,
-.card {
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.8);
-  backdrop-filter: blur(14px);
-  box-shadow: 0 18px 45px rgba(15, 23, 42, 0.08);
-}
-
-.status-card {
-  padding: 20px;
-  display: grid;
-  gap: 8px;
-}
-
-.status-card[data-tone="warning"] {
-  border-color: rgba(245, 158, 11, 0.4);
-}
-
-.status-card[data-tone="danger"] {
-  border-color: rgba(239, 68, 68, 0.45);
-}
-
-.status-card strong {
-  font-size: 1rem;
-  line-height: 1.5;
-}
-
-.grid {
-  display: grid;
-  gap: 16px;
-}
-
-.metrics {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-bottom: 16px;
-}
-
-.forms {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-bottom: 16px;
-}
-
-.lower {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.card {
-  padding: 20px;
-}
-
-.card span {
-  display: block;
-  color: #64748b;
-  font-size: 0.9rem;
-}
-
-.card strong {
-  display: block;
-  margin-top: 10px;
-  font-size: 1.4rem;
-}
-
-.form {
-  display: grid;
-  gap: 14px;
-}
-
-.form label {
-  display: grid;
-  gap: 8px;
-  color: #334155;
-  font-size: 0.95rem;
-}
-
-.form input {
-  width: 100%;
-  border: 1px solid #cbd5e1;
-  border-radius: 12px;
-  padding: 12px 14px;
-  background: white;
-}
-
-.form button,
-.expense-meta button,
-.secondary-button {
-  border: 0;
-  border-radius: 12px;
-  padding: 12px 16px;
-  background: #1d4ed8;
-  color: white;
-  cursor: pointer;
-}
-
-.expense-meta button {
-  padding: 8px 12px;
-  background: #ef4444;
-}
-
-.secondary-button {
-  justify-self: start;
-  background: #0f172a;
-}
-
-.list-card,
-.stats-card {
-  display: grid;
-  gap: 16px;
-}
-
-.list-header p {
-  margin-bottom: 0;
-  color: #475569;
-}
-
-.expense-list,
-.stats-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 12px;
-}
-
-.expense-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  padding: 16px;
-  border-radius: 16px;
-  background: rgba(248, 250, 252, 0.9);
-}
-
-.expense-item strong {
-  margin-bottom: 4px;
-  font-size: 1rem;
-}
-
-.expense-item span {
-  color: #64748b;
-}
-
-.expense-meta {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.expense-meta span {
-  min-width: 5rem;
-  text-align: right;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.stat-row {
-  display: grid;
-  gap: 10px;
-}
-
-.stat-meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.stat-meta strong {
-  font-size: 1rem;
-}
-
-.stat-meta span {
-  color: #334155;
-  font-weight: 700;
-}
-
-.stat-bar {
-  height: 10px;
-  border-radius: 999px;
-  background: rgba(191, 219, 254, 0.9);
-  overflow: hidden;
-}
-
-.stat-fill {
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #2563eb, #22c55e);
-}
-
-.empty-state {
-  margin-bottom: 0;
-  color: #64748b;
-}
-
-@media (max-width: 900px) {
-  .hero,
-  .metrics,
-  .forms,
-  .lower {
-    grid-template-columns: 1fr;
-  }
-}
-</style>
