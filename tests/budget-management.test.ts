@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  getCurrentMonthTotalDays,
+  getRemainingDaysInMonth,
+  getTodayDayOfMonth,
   isValidExpenseAmount,
   isValidExpenseCategory,
   isValidExpenseName,
@@ -109,6 +112,7 @@ describe('budget management core model', () => {
   it('computes total spent and remaining budget from source state', () => {
     const store = useBudgetManagement({
       initialBudget: 2000,
+      referenceDate: new Date(2026, 6, 15),
       idFactory: (() => {
         let sequence = 0;
         return () => `expense-${++sequence}`;
@@ -120,6 +124,47 @@ describe('budget management core model', () => {
 
     expect(store.totalSpent.value).toBe(240);
     expect(store.remainingBudget.value).toBe(1760);
+    expect(store.currentMonthTotalDays).toBe(31);
+    expect(store.todayDayOfMonth).toBe(15);
+    expect(store.remainingDaysInMonth).toBe(16);
+    expect(store.usageRate.value).toBe(12);
+    expect(store.dailyAvailable.value).toBe(110);
+    expect(store.usageWarning.value).toBe(false);
+    expect(store.overspendWarning.value).toBe(false);
+  });
+
+  it('exposes warning and overspend states at the configured thresholds', () => {
+    const warningStore = useBudgetManagement({
+      initialBudget: 100,
+      referenceDate: new Date(2026, 6, 15),
+      initialExpenses: [{ id: 'expense-1', name: 'Food', amount: 85, category: 'Food' }],
+    });
+
+    expect(warningStore.usageRate.value).toBe(85);
+    expect(warningStore.usageWarning.value).toBe(true);
+    expect(warningStore.overspendWarning.value).toBe(false);
+
+    const overspendStore = useBudgetManagement({
+      initialBudget: 100,
+      referenceDate: new Date(2026, 6, 15),
+      initialExpenses: [{ id: 'expense-1', name: 'Food', amount: 100, category: 'Food' }],
+    });
+
+    expect(overspendStore.usageRate.value).toBe(100);
+    expect(overspendStore.usageWarning.value).toBe(false);
+    expect(overspendStore.overspendWarning.value).toBe(true);
+  });
+
+  it('uses remaining budget directly on the last day of the month', () => {
+    const store = useBudgetManagement({
+      initialBudget: 1000,
+      referenceDate: new Date(2026, 6, 31),
+      initialExpenses: [{ id: 'expense-1', name: 'Food', amount: 250, category: 'Food' }],
+    });
+
+    expect(getRemainingDaysInMonth(new Date(2026, 6, 31))).toBe(0);
+    expect(store.remainingBudget.value).toBe(750);
+    expect(store.dailyAvailable.value).toBe(750);
   });
 });
 
@@ -145,5 +190,13 @@ describe('validation helpers', () => {
     expect(isValidExpenseCategory('Food')).toBe(true);
 
     expect(normalizeExpenseName('  Lunch  ')).toBe('Lunch');
+  });
+
+  it('derives calendar helper values from the local month', () => {
+    const date = new Date(2026, 1, 10);
+
+    expect(getCurrentMonthTotalDays(date)).toBe(28);
+    expect(getTodayDayOfMonth(date)).toBe(10);
+    expect(getRemainingDaysInMonth(date)).toBe(18);
   });
 });

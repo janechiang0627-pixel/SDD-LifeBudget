@@ -41,6 +41,7 @@ export interface UseBudgetManagementOptions {
   idFactory?: () => string;
   initialBudget?: number | null;
   initialExpenses?: ExpenseRecord[];
+  referenceDate?: Date;
 }
 
 export interface BudgetManagementStore {
@@ -48,6 +49,13 @@ export interface BudgetManagementStore {
   expenses: Ref<ExpenseRecord[]>;
   totalSpent: Readonly<Ref<number>>;
   remainingBudget: Readonly<Ref<number>>;
+  currentMonthTotalDays: number;
+  todayDayOfMonth: number;
+  remainingDaysInMonth: number;
+  usageRate: Readonly<Ref<number>>;
+  dailyAvailable: Readonly<Ref<number>>;
+  usageWarning: Readonly<Ref<boolean>>;
+  overspendWarning: Readonly<Ref<boolean>>;
   setBudget: (value: number | null) => ActionResult<number | null>;
   addExpense: (input: AddExpenseInput) => ActionResult<ExpenseRecord>;
   deleteExpense: (id: string) => ActionResult<boolean>;
@@ -92,16 +100,57 @@ export function isValidExpenseCategory(category: string): boolean {
   return category.trim().length > 0;
 }
 
+export function getCurrentMonthTotalDays(date: Date = new Date()): number {
+  return new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+}
+
+export function getTodayDayOfMonth(date: Date = new Date()): number {
+  return date.getDate();
+}
+
+export function getRemainingDaysInMonth(date: Date = new Date()): number {
+  const totalDays = getCurrentMonthTotalDays(date);
+  const today = getTodayDayOfMonth(date);
+  return Math.max(totalDays - today, 0);
+}
+
 export function useBudgetManagement(options: UseBudgetManagementOptions = {}): BudgetManagementStore {
   const budget = ref<number | null>(options.initialBudget ?? null);
   const expenses = ref<ExpenseRecord[]>([...(options.initialExpenses ?? [])]);
   const idFactory = options.idFactory ?? createExpenseId;
+  const referenceDate = options.referenceDate ?? new Date();
 
   const totalSpent = computed(() =>
     expenses.value.reduce((sum, expense) => sum + expense.amount, 0),
   );
 
   const remainingBudget = computed(() => (budget.value ?? 0) - totalSpent.value);
+  const currentMonthTotalDays = getCurrentMonthTotalDays(referenceDate);
+  const todayDayOfMonth = getTodayDayOfMonth(referenceDate);
+  const remainingDaysInMonth = getRemainingDaysInMonth(referenceDate);
+
+  const usageRate = computed(() => {
+    if (!isValidMonthlyBudget(budget.value)) {
+      return 0;
+    }
+
+    return (totalSpent.value / budget.value) * 100;
+  });
+
+  const dailyAvailable = computed(() => {
+    if (!isValidMonthlyBudget(budget.value)) {
+      return 0;
+    }
+
+    if (remainingDaysInMonth === 0) {
+      return remainingBudget.value;
+    }
+
+    return remainingBudget.value / remainingDaysInMonth;
+  });
+
+  const usageWarning = computed(() => usageRate.value >= 80 && usageRate.value < 100);
+  const overspendWarning = computed(() => usageRate.value >= 100);
 
   function setBudget(value: number | null): ActionResult<number | null> {
     if (!isValidMonthlyBudget(value)) {
@@ -169,6 +218,13 @@ export function useBudgetManagement(options: UseBudgetManagementOptions = {}): B
     expenses,
     totalSpent,
     remainingBudget,
+    currentMonthTotalDays,
+    todayDayOfMonth,
+    remainingDaysInMonth,
+    usageRate,
+    dailyAvailable,
+    usageWarning,
+    overspendWarning,
     setBudget,
     addExpense,
     deleteExpense,
