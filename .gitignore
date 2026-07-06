@@ -1,0 +1,15 @@
+# Logs
+logs
+*.log
+
+# Dependencies (最重要這行！)
+node_modules
+
+# Build output
+dist
+dist-ssr
+
+# Editor / OS
+.vscode
+.DS_Store
+*.local
